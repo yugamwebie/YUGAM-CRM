@@ -1,0 +1,29 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --crm-navy: #0f2747;
+  --crm-navy-deep: #081a30;
+  --crm-orange: #ff7a1a;
+  --crm-orange-soft: #ffb067;
+  --crm-surface: #edf3fb;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background:
+    radial-gradient(circle at top left, rgba(255, 122, 26, 0.18), transparent 28%),
+    linear-gradient(180deg, #f7faff 0%, #eaf1fb 100%);
+  color: var(--crm-navy-deep);
+}
+
+body {
+  font-family: Georgia, 'Times New Roman', serif;
+}
+
+* {
+  box-sizing: border-box;
+}

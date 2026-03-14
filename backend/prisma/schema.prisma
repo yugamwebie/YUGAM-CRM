@@ -1,0 +1,265 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  MANAGER
+  REP
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum LeadSource {
+  META_ADS
+  WEBSITE
+  WHATSAPP
+  MANUAL
+  IMPORT
+}
+
+enum TaskType {
+  CALL
+  EMAIL
+  WHATSAPP
+  MEETING
+}
+
+enum TaskStatus {
+  PENDING
+  COMPLETED
+  OVERDUE
+}
+
+enum ActionType {
+  NOTE
+  STAGE_CHANGE
+  CALL_LOG
+  WHATSAPP_MSG
+  LEAD_DEDUPED
+  ASSIGNED
+}
+
+enum CriteriaType {
+  LOCATION
+  SOURCE
+  CAMPAIGN
+  SOURCE_CAMPAIGN
+}
+
+enum SourceConfigType {
+  META
+  WHATSAPP
+  WEBSITE
+  CSV_IMPORT
+}
+
+model Organization {
+  id                 String                @id @default(uuid()) @db.Uuid
+  name               String                @db.VarChar(180)
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  users              User[]
+  pipelines          Pipeline[]
+  leads              Lead[]
+  sourceConfigs      LeadSourceConfig[]
+  assignmentRules    AssignmentRule[]
+  leadAssignments    LeadAssignmentHistory[]
+  analyticsSnapshots AnalyticsSnapshot[]
+
+  @@map("organizations")
+}
+
+model User {
+  id                    String                   @id @default(uuid()) @db.Uuid
+  orgId                 String                   @map("org_id") @db.Uuid
+  name                  String                   @db.VarChar(180)
+  email                 String                   @db.VarChar(255)
+  role                  UserRole
+  status                UserStatus               @default(ACTIVE)
+  maxCapacity           Int                      @default(100) @map("max_capacity")
+  lastAssignedAt        DateTime?                @map("last_assigned_at") @db.Timestamptz(6)
+  createdAt             DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+  organization          Organization             @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  assignedLeads         Lead[]                   @relation("LeadAssignee")
+  tasks                 Task[]                   @relation("TaskAssignee")
+  activityLogs          ActivityLog[]
+  sourceAssignments     AssignmentRule[]         @relation("AssignmentRuleUser")
+  leadAssignmentHistory LeadAssignmentHistory[]
+
+  @@unique([orgId, email])
+  @@index([orgId, role, status])
+  @@map("users")
+}
+
+model Pipeline {
+  id           String          @id @default(uuid()) @db.Uuid
+  orgId        String          @map("org_id") @db.Uuid
+  name         String          @db.VarChar(120)
+  isDefault    Boolean         @default(false) @map("is_default")
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  organization Organization    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  stages       PipelineStage[]
+
+  @@index([orgId, isDefault])
+  @@map("pipelines")
+}
+
+model PipelineStage {
+  id         String     @id @default(uuid()) @db.Uuid
+  pipelineId String     @map("pipeline_id") @db.Uuid
+  name       String     @db.VarChar(120)
+  orderIndex Int        @map("order_index")
+  colorCode  String     @map("color_code") @db.VarChar(20)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  pipeline   Pipeline   @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
+  leads      Lead[]
+
+  @@unique([pipelineId, orderIndex])
+  @@index([pipelineId, orderIndex])
+  @@map("pipeline_stages")
+}
+
+model Lead {
+  id                String               @id @default(uuid()) @db.Uuid
+  orgId             String               @map("org_id") @db.Uuid
+  firstName         String               @map("first_name") @db.VarChar(120)
+  lastName          String?              @map("last_name") @db.VarChar(120)
+  email             String?              @db.VarChar(255)
+  phone             String?              @db.VarChar(30)
+  source            LeadSource
+  campaignName      String?              @map("campaign_name") @db.VarChar(255)
+  statusId          String               @map("status_id") @db.Uuid
+  assignedTo        String?              @map("assigned_to") @db.Uuid
+  value             Decimal?             @db.Decimal(14, 2)
+  location          String?              @db.VarChar(180)
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  lastContactedAt   DateTime?            @map("last_contacted_at") @db.Timestamptz(6)
+  organization      Organization         @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  stage             PipelineStage        @relation(fields: [statusId], references: [id], onDelete: Restrict)
+  assignee          User?                @relation("LeadAssignee", fields: [assignedTo], references: [id], onDelete: SetNull)
+  tasks             Task[]
+  activityLogs      ActivityLog[]
+  assignmentHistory LeadAssignmentHistory[]
+
+  @@index([orgId, statusId, assignedTo])
+  @@index([orgId, source, createdAt(sort: Desc)])
+  @@index([orgId, email])
+  @@index([orgId, phone])
+  @@map("leads")
+}
+
+model LeadSourceConfig {
+  id           String           @id @default(uuid()) @db.Uuid
+  orgId        String           @map("org_id") @db.Uuid
+  sourceType   SourceConfigType @map("source_type")
+  provider     String           @db.VarChar(100)
+  config       Json
+  isActive     Boolean          @default(true) @map("is_active")
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  organization Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, sourceType, isActive])
+  @@map("lead_sources_config")
+}
+
+model AssignmentRule {
+  id             String        @id @default(uuid()) @db.Uuid
+  orgId          String        @map("org_id") @db.Uuid
+  criteriaType   CriteriaType  @map("criteria_type")
+  criteriaValue  Json          @map("criteria_value")
+  assignToUserId String        @map("assign_to_user_id") @db.Uuid
+  priority       Int
+  isActive       Boolean       @default(true) @map("is_active")
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  organization   Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  assignee       User          @relation("AssignmentRuleUser", fields: [assignToUserId], references: [id], onDelete: Restrict)
+
+  @@index([orgId, priority, isActive])
+  @@map("assignment_rules")
+}
+
+model Task {
+  id          String     @id @default(uuid()) @db.Uuid
+  leadId      String     @map("lead_id") @db.Uuid
+  assignedTo  String     @map("assigned_to") @db.Uuid
+  title       String     @db.VarChar(180)
+  description String?
+  dueDate     DateTime   @map("due_date") @db.Timestamptz(6)
+  type        TaskType
+  status      TaskStatus @default(PENDING)
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  lead        Lead       @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  assignee    User       @relation("TaskAssignee", fields: [assignedTo], references: [id], onDelete: Restrict)
+
+  @@index([assignedTo, dueDate, status])
+  @@index([leadId, status])
+  @@map("tasks")
+}
+
+model ActivityLog {
+  id         String     @id @default(uuid()) @db.Uuid
+  leadId     String     @map("lead_id") @db.Uuid
+  userId     String?    @map("user_id") @db.Uuid
+  actionType ActionType @map("action_type")
+  content    Json       @db.JsonB
+  timestamp  DateTime   @default(now()) @db.Timestamptz(6)
+  lead       Lead       @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user       User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, timestamp(sort: Desc)])
+  @@index([userId, timestamp(sort: Desc)])
+  @@map("activity_logs")
+}
+
+model LeadAssignmentHistory {
+  id             String       @id @default(uuid()) @db.Uuid
+  orgId          String       @map("org_id") @db.Uuid
+  leadId         String       @map("lead_id") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  assignmentMode String       @map("assignment_mode") @db.VarChar(60)
+  matchedRuleId  String?      @map("matched_rule_id") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  organization   Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  lead           Lead         @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([orgId, createdAt(sort: Desc)])
+  @@index([leadId, createdAt(sort: Desc)])
+  @@map("lead_assignment_history")
+}
+
+model AnalyticsSnapshot {
+  id                  String       @id @default(uuid()) @db.Uuid
+  orgId               String       @map("org_id") @db.Uuid
+  source              LeadSource
+  leadCount           Int          @default(0) @map("lead_count")
+  wonCount            Int          @default(0) @map("won_count")
+  conversionRate      Decimal      @default(0) @map("conversion_rate") @db.Decimal(7, 4)
+  averageResponseMins Decimal      @default(0) @map("average_response_mins") @db.Decimal(10, 2)
+  campaignSpend       Decimal      @default(0) @map("campaign_spend") @db.Decimal(14, 2)
+  totalWonValue       Decimal      @default(0) @map("total_won_value") @db.Decimal(14, 2)
+  roiPercent          Decimal      @default(0) @map("roi_percent") @db.Decimal(10, 2)
+  snapshotDate        DateTime     @map("snapshot_date") @db.Date
+  createdAt           DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  organization        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, source, snapshotDate])
+  @@index([orgId, snapshotDate(sort: Desc)])
+  @@map("analytics_snapshots")
+}
